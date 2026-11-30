@@ -74,7 +74,7 @@ async function g(path,opt={}){
 async function all(path){let out=[],next=path;while(next){const r=await g(next);out=out.concat(r.value||[]);next=r['@odata.nextLink']}return out}
 
 /* ================= SharePoint lists ================= */
-const LISTS=['Jobs','Skids','SerialRequirements','SerialRecords','ActivityLog','Groups','JobAccess','UsersRoles'];
+const LISTS=['Jobs','Skids','SerialRequirements','SerialRecords','ActivityLog','Groups','JobAccess','UsersRoles','SafetyItems','SafetyInspections','ITDevices'];
 const L={};   // name -> {id, cols: displayName -> {name,type,multi}, items: []}
 let SITE=null,SITEURL='',DRIVE=null,PHOTODRIVE=null,UIL=null;
 
@@ -104,12 +104,12 @@ function wr(list,obj){const out={};const cols=L[list].cols;
       if(c.multi){out[c.name+'LookupId@odata.type']='Collection(Edm.Int32)';out[c.name+'LookupId']=ids}else if(ids[0])out[c.name+'LookupId']=ids[0];continue}
     if(c.type==='bool'){out[c.name]=yes(v);continue}
     if(c.type==='num'){const n=num(v);if(n!=null)out[c.name]=n;continue}
-    if(c.type==='date'){if(v)out[c.name]=new Date(v).toISOString();continue}
+    if(c.type==='date'){if(v)out[c.name]=new Date(String(v).length===10?v+'T12:00:00':v).toISOString();else out[c.name]=null;continue}
     if(c.type==='choice'&&c.multi){out[c.name+'@odata.type']='Collection(Edm.String)';out[c.name]=[].concat(v||[]).flatMap(x=>String(x).split(/[;,]/)).map(s=>s.trim()).filter(Boolean);continue}
     out[c.name]=v==null?'':(typeof v==='object'?JSON.stringify(v):String(v));
   }return out}
 const itemPath=(list,id)=>`/sites/${SITE.id}/lists/${L[list].id}/items${id?'/'+id:''}`;
-async function createItem(list,obj){const r=await g(itemPath(list),{method:'POST',body:JSON.stringify({fields:wr(list,obj)})});return r}
+async function createItem(list,obj){const f=wr(list,obj);for(const k of Object.keys(f))if(f[k]==null)delete f[k];return g(itemPath(list),{method:'POST',body:JSON.stringify({fields:f})})}
 async function updateItem(list,id,obj){return g(itemPath(list,id)+'/fields',{method:'PATCH',body:JSON.stringify(wr(list,obj))})}
 async function deleteItem(list,id){return g(itemPath(list,id),{method:'DELETE'})}
 
@@ -137,6 +137,7 @@ function buildState(){
   const S=JSON.parse(JSON.stringify(layout));
   S.jobs={};S.skids=[];S.partReqs={};S.users={};S.groups={};S.allJobs={users:[],groups:[]};
   const teams=CONFIG.teams||{};
+  addLayerRoles(S);
   // people
   if(L.UsersRoles)for(const it of L.UsersRoles.items){
     const email=txt(rd('UsersRoles',it,'Email')).trim().toLowerCase();if(!email)continue;
@@ -194,6 +195,7 @@ function buildState(){
     if(part&&!LIVE.parts[part])LIVE.parts[part]={desc:txt(rd('Skids',it,'Notes'))||part,L:L_,W:W_,est:bd.est||0,reqs:[]};
   }
   for(const pn of Object.keys(S.partReqs))if(!LIVE.parts[pn])LIVE.parts[pn]={desc:pn,L:20,W:8,est:0,reqs:[]};
+  buildAssets(S);
   // serial records: RecordKey "tag|reqId|n" from the board, or SkidTag + EquipmentTag typed in SharePoint
   if(L.SerialRecords)for(const it of L.SerialRecords.items){
     const key=txt(rd('SerialRecords',it,'RecordKey'));const tag=txt(rd('SerialRecords',it,'SkidTag'))||key.split('|')[0];
@@ -209,6 +211,72 @@ function buildState(){
   return S;
 }
 
+/* ================= safety items, inspections and IT devices ================= */
+const AS=window.ASSETS;
+const SHOPKEY=v=>(txt(v)||'RKMC1').toLowerCase().replace(/\s/g,'');
+const day=v=>txt(v).slice(0,10);
+function addLayerRoles(S){
+  // older board-config.json files predate the Safety and IT roles
+  if(S.roles){if(S.roles.admin){S.roles.admin.safety=1;S.roles.admin.it=1}
+    if(!Object.values(S.roles).some(r=>r.safety&&!r.edit))S.roles.safety={label:'Safety coordinator',short:'Safety',company:'RK',safety:1};
+    if(!Object.values(S.roles).some(r=>r.it&&!r.edit))S.roles.it={label:'IT',short:'IT',company:'RK',it:1}}
+}
+function buildAssets(S){
+  S.assets=[];const unplaced={};
+  const place=(a,shop)=>{if(a.x!=null&&a.y!=null)return;const vb=(window.PLANS[shop]||{vb:[0,0,100,100]}).vb;const n=unplaced[shop]=(unplaced[shop]||0)+1;a.x=vb[0]+8+((n-1)%10)*6;a.y=vb[1]+8+Math.floor((n-1)/10)*6};
+  if(L.SafetyItems)for(const it of L.SafetyItems.items){const r=(d)=>rd('SafetyItems',it,d);const tag=txt(r('ItemID')).trim();const type=AS.typeOf(r('ItemType'));
+    if(!tag||!type||AS.TYPES[type].layer!=='safety')continue;const shop=SHOPKEY(r('Shop'));
+    const a={kind:'asset',id:'sa'+it.id,layer:'safety',type,tag,shop,x:num(r('X_ft')),y:num(r('Y_ft')),label:txt(r('Label')),manufacturer:txt(r('Manufacturer')),model:txt(r('Model')),serial:txt(r('SerialNumber')),
+      size:txt(r('Size')),intervalDays:num(r('IntervalDays'))||'',lastInspected:day(r('LastInspected')),inspectedByEmail:txt(r('InspectedByEmail')).toLowerCase(),lastResult:txt(r('LastResult')),
+      serviceDue:day(r('ServiceDue')),expires:day(r('ExpiresOn')),status:txt(r('Status'))||'In service',notes:txt(r('Notes')),photo:txt(r('PhotoLink')),inspections:[],_sp:it.id};
+    a.inspectedBy=(S.users[a.inspectedByEmail]||{}).name||a.inspectedByEmail;place(a,shop);S.assets.push(a)}
+  if(L.ITDevices)for(const it of L.ITDevices.items){const r=(d)=>rd('ITDevices',it,d);const tag=txt(r('DeviceID')).trim();const type=AS.typeOf(r('DeviceType'))||'itother';
+    if(!tag||AS.TYPES[type].layer!=='it')continue;const shop=SHOPKEY(r('Shop'));const by=txt(r('UpdatedByEmail')).toLowerCase();
+    const a={kind:'asset',id:'it'+it.id,layer:'it',type,tag,shop,x:num(r('X_ft')),y:num(r('Y_ft')),label:txt(r('Label')),manufacturer:txt(r('Manufacturer')),model:txt(r('Model')),serial:txt(r('SerialNumber')),
+      assetTag:txt(r('AssetTag')),mac:txt(r('MACAddress')),ip:txt(r('IPAddress')),firmware:txt(r('Firmware')),installed:day(r('InstallDate')),status:txt(r('Status'))||'In service',notes:txt(r('Notes')),
+      photo:txt(r('PhotoLink')),updatedBy:(S.users[by]||{}).name||by,updatedAt:day(r('UpdatedAt')),_sp:it.id};
+    place(a,shop);S.assets.push(a)}
+  if(L.SafetyInspections){const byTag=Object.fromEntries(S.assets.filter(a=>a.layer==='safety').map(a=>[a.tag,a]));
+    for(const it of L.SafetyInspections.items){const r=(d)=>rd('SafetyInspections',it,d);const a=byTag[txt(r('ItemID')).trim()];if(!a)continue;
+      const by=txt(r('InspectorEmail')).toLowerCase();const lines=txt(r('Checklist')).split(/\n/).map(x=>x.trim()).filter(Boolean);
+      a.inspections.push({at:txt(r('InspectedAt')),by,byName:(S.users[by]||{}).name||by,result:txt(r('Result'))||'Pass',fails:lines.filter(x=>/^fail/i.test(x)).map(x=>x.replace(/^fail\s*[:\-–]\s*/i,'')),
+        notes:txt(r('Notes')),photo:txt(r('PhotoLink')),_sp:it.id})}
+    for(const a of S.assets)if(a.inspections){a.inspections.sort((p,q)=>String(q.at).localeCompare(String(p.at)));const last=a.inspections[0];
+      // an inspection typed straight into SharePoint still counts
+      if(last&&day(last.at)>(a.lastInspected||'')){a.lastInspected=day(last.at);a.inspectedBy=last.byName;a.lastResult=last.result}}}
+}
+const ASSET_LIST=a=>a.layer==='safety'?'SafetyItems':'ITDevices';
+function nextDueOf(a){if(a.layer!=='safety'||!a.lastInspected)return'';const t=new Date(a.lastInspected.slice(0,10)+'T12:00:00');t.setDate(t.getDate()+(+a.intervalDays||(AS.TYPES[a.type]||{}).interval||30));return t.toISOString().slice(0,10)}
+function assetRowOf(S,a){const t=AS.TYPES[a.type]||{label:a.type};const base={Shop:(S.shops[a.shop]||{}).name||a.shop.toUpperCase(),Label:a.label||'',X_ft:Math.round(a.x*100)/100,Y_ft:Math.round(a.y*100)/100,
+    Manufacturer:a.manufacturer||'',Model:a.model||'',SerialNumber:a.serial||'',Status:a.status||'In service',Notes:a.notes||'',PhotoLink:a.photo||''};
+  if(a.layer==='safety')return{ItemID:a.tag,ItemType:t.label,...base,Size:a.size||'',IntervalDays:a.intervalDays||t.interval||30,LastInspected:a.lastInspected||'',InspectedByEmail:a.inspectedByEmail||'',
+    LastResult:a.lastResult||'',NextDue:nextDueOf(a),ServiceDue:a.serviceDue||'',ExpiresOn:a.expires||''};
+  return{DeviceID:a.tag,DeviceType:t.label,...base,AssetTag:a.assetTag||'',MACAddress:a.mac||'',IPAddress:a.ip||'',Firmware:a.firmware||'',InstallDate:a.installed||'',UpdatedAt:a.updatedAt||''}}
+async function syncAssets(S,was){
+  const before=Object.fromEntries((was.assets||[]).map(a=>[a.id,a]));
+  for(const a of S.assets||[]){const list=ASSET_LIST(a);if(!L[list])continue;const b=before[a.id];const row=assetRowOf(S,a);
+    if(!a._sp){if(a.layer==='it')row.UpdatedByEmail=ME.email;const x=await createItem(list,row);a._sp=x.id;log(a.layer==='safety'?'Safety item added':'IT device added',{Field:a.tag,NewValue:row.ItemType||row.DeviceType})}
+    else{const old=b?assetRowOf({shops:was.layout.shops},b):null;
+      if(!old||!same(row,old)){if(a.layer==='it')row.UpdatedByEmail=ME.email;await updateItem(list,a._sp,row);
+        const moved=old&&(row.X_ft!==old.X_ft||row.Y_ft!==old.Y_ft);
+        const changed=old?Object.keys(row).filter(k=>row[k]!==old[k]&&!['X_ft','Y_ft','LastInspected','InspectedByEmail','LastResult','NextDue','UpdatedAt'].includes(k)):[];
+        if(moved)log(a.layer==='safety'?'Safety item moved':'IT device moved',{Field:a.tag,OldValue:`${old.X_ft}, ${old.Y_ft}`,NewValue:`${row.X_ft}, ${row.Y_ft}`});
+        for(const k of changed)log(a.layer==='safety'?'Safety item updated':'IT device updated',{Field:a.tag+' '+k,OldValue:String(old[k]),NewValue:String(row[k])})}}
+    if(a.layer==='safety'&&L.SafetyInspections)for(const i of a.inspections||[]){if(i._sp)continue;
+      const x=await createItem('SafetyInspections',{InspectionID:`${a.tag}-${i.at.replace(/-/g,'')}-${Math.random().toString(36).slice(2,6)}`,ItemID:a.tag,Shop:row.Shop,ItemType:row.ItemType,InspectedAt:i.at,InspectorEmail:i.by||ME.email,
+        Result:i.result,Checklist:(i.checks||[]).map(c=>`${c.r==='p'?'Pass':c.r==='f'?'Fail':'N/A'}: ${c.c}`).join('\n'),Notes:i.notes||'',PhotoLink:i.photo||''});
+      i._sp=x.id;log('Inspection recorded',{Field:a.tag,NewValue:i.result})}}
+  for(const b of was.assets||[])if(b._sp&&!(S.assets||[]).some(a=>a.id===b.id)&&L[ASSET_LIST(b)]){await deleteItem(ASSET_LIST(b),b._sp);log(b.layer==='safety'?'Safety item removed':'IT device removed',{Field:b.tag})}
+}
+LIVE.uploadAssetPhoto=async function(a,file,what){
+  if(!PHOTODRIVE){status('Photo not saved: create the '+C.photoLibrary+' library to save photos.',true);return null}
+  try{status('Uploading photo…');const ext=(file.name.split('.').pop()||'jpg').replace(/[^a-z0-9]/gi,'');
+    const folder=(a.layer==='safety'?'Safety':'IT')+'/'+a.tag.replace(/[^\w-]/g,'_');
+    const it=await g(`/drives/${PHOTODRIVE}/root:/${folder}/${encodeURIComponent(what+'-'+Date.now()+'.'+ext)}:/content`,{method:'PUT',body:file,headers:{'Content-Type':file.type||'application/octet-stream'}});
+    status('Photo saved');return it.webUrl}
+  catch(e){console.error(e);status('Photo not saved: '+e.message,true);return null}
+};
+
 /* ================= sync: compare with the last saved snapshot, write the differences ================= */
 const layoutPart=S=>({elements:S.elements,library:S.library,shops:S.shops,roles:S.roles,views:S.views,plan:S.plan,catalog:S.catalog,materials:S.materials});
 const teamsPart=S=>Object.fromEntries(Object.entries(S.jobs).map(([k,j])=>[k,j.team||{}]));
@@ -217,7 +285,7 @@ const skidRow=(S,k)=>{const st=S.elements.find(e=>e.id===k.stationId);const ln=s
     Line:ln?ln.name:'',Station:st?st.id:'',X_ft:Math.round(k.x*100)/100,Y_ft:Math.round(k.y*100)/100,Rotation_deg:k.rot||0,
     Length_in:Math.round(k.L*12*100)/100,Width_in:Math.round(k.W*12*100)/100,
     BoardData:JSON.stringify({pct:k.pct,planPct:k.planPct,est:k.est,act:k.act,qc:k.qc,uniqueReqs:k.uniqueReqs,history:(k.history||[]).slice(-50)})}};
-const snapOf=S=>JSON.parse(JSON.stringify({layout:layoutPart(S),teams:teamsPart(S),skids:S.skids,partReqs:S.partReqs,users:S.users,groups:S.groups,allJobs:S.allJobs,
+const snapOf=S=>JSON.parse(JSON.stringify({layout:layoutPart(S),teams:teamsPart(S),skids:S.skids,assets:S.assets||[],partReqs:S.partReqs,users:S.users,groups:S.groups,allJobs:S.allJobs,
   access:Object.fromEntries(Object.entries(S.jobs).map(([k,j])=>[k,j.access]))}));
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 let busy=false,again=false,pending=false;
@@ -257,6 +325,8 @@ async function syncOnce(S){
     if(b)for(const [slot,o] of Object.entries(b.serials))if(!k.serials[slot]&&o._sp&&L.SerialRecords){await deleteItem('SerialRecords',o._sp);log('Serial cleared',{JobNumber:row.JobNumber,SkidTag:k.tag,Field:slot,OldValue:o.sn})}
   }
   for(const b of was.skids)if(!S.skids.some(k=>k.id===b.id)&&b._sp){await deleteItem('Skids',b._sp);log('Skid removed',{SkidTag:b.tag})}
+  // 2b. safety items, inspections and IT devices
+  await syncAssets(S,was);
   // 3. serial requirements (shared per part number)
   if(L.SerialRequirements){
     const flat=o=>Object.entries(o).flatMap(([pn,list])=>list.map(r=>({...r,part:pn})));
@@ -305,7 +375,7 @@ LIVE.uploadPhoto=async function(k,slot,file){
 
 /* ================= hooks the UI calls ================= */
 LIVE.isAdmin=()=>{const u=STATE&&STATE.users[ME.email];return!!u&&u.role==='admin'};
-LIVE.settingsHtml=()=>`<section class="sec"><h3>Data</h3><p class="note">Everything here saves to the <a href="${SITEURL}" target="_blank" rel="noopener">RKMC Shop Board</a> SharePoint site as you work. Layouts, roles and job teams live in <span class="mono">${C.configFolder}/board-config.json</span>; jobs, skids, serials, people, groups and access live in the lists of the same names.</p><p class="note">Signed in as ${ME.name} (${ME.email}). <button class="btn" onclick="window.LIVE.signOut()" style="padding:2px 8px">Sign out</button></p></section>`;
+LIVE.settingsHtml=()=>`<section class="sec"><h3>Data</h3><p class="note">Everything here saves to the <a href="${SITEURL}" target="_blank" rel="noopener">RKMC Shop Board</a> SharePoint site as you work. Layouts, roles and job teams live in <span class="mono">${C.configFolder}/board-config.json</span>; jobs, skids, serials, people, groups and access live in the lists of the same names. Safety items and their inspections live in the SafetyItems and SafetyInspections lists; IT devices and clock-in stations live in ITDevices.</p><p class="note">Signed in as ${ME.name} (${ME.email}). <button class="btn" onclick="window.LIVE.signOut()" style="padding:2px 8px">Sign out</button></p></section>`;
 LIVE.addPeopleHtml=()=>`<p class="note">To add someone, add a row with their work email to the <a href="${(L.UsersRoles&&L.UsersRoles.webUrl)||SITEURL}" target="_blank" rel="noopener">UsersRoles list</a>, then reload. Role and name changes here save back to that list.</p>`;
 LIVE.signOut=()=>{clearTok();location.assign(`${AUTH}/logout?post_logout_redirect_uri=${encodeURIComponent(C.redirectUri)}`)};
 

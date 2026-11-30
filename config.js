@@ -8,5 +8,5 @@ window.SHOPBOARD_CONFIG={
   sitePath:'/sites/RKMCShopBoard',
   configFolder:'ShopBoard',      // folder in the site's Documents library that holds board-config.json
   photoLibrary:'SkidPhotos',     // document library for nameplate photos
-  version:'1'
+  version:'2'
 };
