@@ -91,12 +91,12 @@ const AREA_TYPES = {
 const LAYERS = [
   ['areas','Areas','#2d8f9a'],['lines','Production lines','#39434b'],['stations','Stations','#8d97a3'],
   ['flow','Layout lines','#0f6fe0'],['zones','Customer zones','#e0337a'],['equip','Equipment','#9a7652'],
-  ['skids','Skids','#f2ae00'],['material','Material','#d0392b']
+  ['skids','Skids','#f2ae00'],['material','Material','#d0392b'],['clock','Clock-in stations','#0b7285']
 ];
 // Roles drive "Viewing as" and the job team roster. Admins edit them in Settings; these are the defaults.
 // team: 1 = the role appears on every job's Team tab.
 const ROLES0 = {
-  admin:{label:'Administrator',short:'Admin',company:'RK',edit:1,mat:1,move:1,add:1,qc:1,sn:1,reqs:1,plan:1,teamEdit:1,grant:1,fixed:1},
+  admin:{label:'Administrator',short:'Admin',company:'RK',edit:1,mat:1,move:1,add:1,qc:1,sn:1,reqs:1,plan:1,teamEdit:1,grant:1,safety:1,it:1,fixed:1},
   pm:{label:'Project manager',short:'PM',company:'RK',team:1,mat:1,add:1,reqs:1,plan:1,teamEdit:1,grant:1},
   pe:{label:'Project engineer',short:'PE',company:'RK',team:1,mat:1,reqs:1,plan:1},
   ame:{label:'Arch / mech engineer',short:'Arch/Mech',company:'RK',team:1,reqs:1,plan:1},
@@ -107,9 +107,11 @@ const ROLES0 = {
   sup:{label:'Production supervisor',short:'Supervisor',company:'RK',team:1,mat:1,move:1,sn:1,plan:1},
   qc:{label:'QC inspector',short:'QC',company:'RK',mat:1,qc:1,sn:1},
   tech:{label:'Technician',short:'Tech',company:'RK',mat:1},
+  safety:{label:'Safety coordinator',short:'Safety',company:'RK',safety:1},
+  it:{label:'IT',short:'IT',company:'RK',it:1},
   cust:{label:'Customer',company:'customer',fixed:1}
 };
-const PERMS=[['edit','Edit layout'],['mat','Edit material'],['move','Move skids'],['add','Add skids'],['qc','QC checklists'],['sn','Serial numbers'],['reqs','Equipment lists'],['plan','Labor vs plan'],['teamEdit','Edit job teams'],['grant','Grant job access']];
+const PERMS=[['edit','Edit layout'],['mat','Edit material'],['move','Move skids'],['add','Add skids'],['qc','QC checklists'],['sn','Serial numbers'],['reqs','Equipment lists'],['plan','Labor vs plan'],['teamEdit','Edit job teams'],['grant','Grant job access'],['safety','Safety inspections'],['it','IT devices']];
 const TEAM_NAMES=['Avery Cole','Jordan Patel','Sam Ortiz','Riley Chen','Morgan Hayes','Casey Nguyen','Taylor Brooks','Jamie Flores','Drew Kim','Quinn Walsh','Reese Turner','Rowan Price','Skyler Ward','Emerson Lane','Hayden Cruz','Parker Shaw','Logan Reyes','Kendall Moore'];
 // Sample people. Job access: admins see every job; everyone else sees jobs they're on the team for,
 // jobs granted to them or one of their groups, or every job if they or a group hold an explicit "All jobs" grant.
@@ -318,7 +320,7 @@ const _ext={};function planExt(shop){if(_ext[shop])return _ext[shop];const n=PLA
 function boardFit(k){const bd=STATE.shops[k].board;let[w,h]=planExt(k);if(bd.rot)[w,h]=[h,w];return{pw:w/bd.ftPerIn,ph:h/bd.ftPerIn,fits:w/bd.ftPerIn<=bd.w&&h/bd.ftPerIn<=bd.h,need:Math.max(w/bd.w,h/bd.h)}}
 
 /* ================= ui state ================= */
-const UI={shop:'rkmc1',role:'admin',layers:Object.fromEntries(LAYERS.map(l=>[l[0],true])),labels:true,
+const UI={shop:'rkmc1',mode:'shop',role:'admin',layers:Object.fromEntries([...LAYERS.map(l=>[l[0],true]),...Object.keys(window.ASSETS.TYPES).map(t=>['t_'+t,true])]),labels:true,
   view:{s:1,tx:0,ty:0},sel:{type:'shop'},hover:null,tab:'overview',edit:false,move:false,tool:'select',drawKind:'area',drawType:'receiving',
   draft:null,editSel:null,measure:null,measuring:false,equipLib:'cart5s',matHit:null,addSkid:false};
 UI.user=STATE.defaultUser;
@@ -343,10 +345,10 @@ const teamOf=(j,id)=>(j.team&&j.team[id])||[];
 const teamNames=(j,id)=>teamOf(j,id).map(uname);
 const canSeeJob=jid=>!!accessWhy(jid);
 const els=()=>STATE.elements.filter(e=>e.shop===UI.shop);
-const elById=id=>STATE.elements.find(e=>e.id===id);
+const elById=id=>STATE.elements.find(e=>e.id===id)||(STATE.assets||[]).find(a=>a.id===id);
 const skidById=id=>STATE.skids.find(k=>k.id===id);
 const libById=id=>STATE.library.find(l=>l.id===id)||{name:'Unknown',L:4,W:4,c:'#888'};
-const undo=[];function pushUndo(){undo.push(JSON.stringify({e:STATE.elements,k:STATE.skids}));if(undo.length>40)undo.shift()}
+const undo=[];function pushUndo(){undo.push(JSON.stringify({e:STATE.elements,k:STATE.skids,a:STATE.assets||[]}));if(undo.length>40)undo.shift()}
 
 /* ================= helpers ================= */
 const $=s=>document.querySelector(s);
@@ -392,6 +394,7 @@ function applyView(){
   $('#zPct').textContent=Math.round(v.s/fitS*100)+'%';
   const target=90/v.s,nice=[1,2,5,10,20,25,50,100,200].find(n=>n>=target*.6)||200;$('#sbBar').style.width=(nice*v.s).toFixed(0)+'px';$('#sbTxt').textContent=nice+' ft';
   if(UI.edit||UI.measuring)renderOverlay();
+  if(UI._mr!==undefined&&Math.abs(markerR()-UI._mr)>UI._mr*.08||(UI.view.s>3)!==(UI._ms>3)){UI._ms=UI.view.s;raf(renderAssets)}
 }
 function toWorld(e){const r=svg.getBoundingClientRect();return[(e.clientX-r.left-UI.view.tx)/UI.view.s,(e.clientY-r.top-UI.view.ty)/UI.view.s]}
 
@@ -399,7 +402,7 @@ function toWorld(e){const r=svg.getBoundingClientRect();return[(e.clientX-r.left
 function renderPlan(){const p=PLANS[UI.shop];$('#plan').innerHTML=`<path class="plan-ink" d="${p.d}"/>`+(p.f?`<path class="plan-fill" d="${p.f}"/>`:'')}
 function areaFill(a){if(a.type==='forklift')return'url(#pat-fork)';if(a.type==='quarantine')return'url(#pat-quar)';return AREA_TYPES[a.type]?AREA_TYPES[a.type].c:'#888'}
 function renderLayers(){
-  const L=UI.layers,E=els(),h=[];const R=role();
+  const ctx=UI.mode!=='shop';const L=ctx?{areas:1,lines:1,stations:1}:UI.layers,E=els(),h=[];const R=role();
   const selJob=UI.sel.type==='job'?UI.sel.id:UI.sel.type==='skid'?(skidById(UI.sel.id)||{}).jobId:null;
   if(L.areas)for(const a of E.filter(e=>e.kind==='area')){const t=AREA_TYPES[a.type]||{c:'#888',label:a.type};const[cx,cy]=centroid(a.pts);const b=bbox(a.pts);const fs=Math.max(2.2,Math.min(5,(b[2]-b[0])/12));
     h.push(`<g data-kind="area" data-id="${a.id}"><polygon class="area${UI.editSel===a.id?' hl':''}" points="${ptsStr(a.pts)}" fill="${areaFill(a)}" fill-opacity="${a.type==='forklift'||a.type==='quarantine'?1:.14}" stroke="${t.c}"/>`+
@@ -433,8 +436,9 @@ function renderLayers(){
   if(L.material&&role().company==='RK')for(const m of STATE.materials.filter(m=>m.shop===UI.shop)){
     const hit=UI.matHit===m.pn;
     h.push(`<g class="mat" data-kind="mat" data-id="${m.pn}">${hit?`<circle class="pulse" cx="${m.x}" cy="${m.y}" r="6"/>`:''}<path d="M${m.x} ${m.y-1.8}L${m.x+1.8} ${m.y}L${m.x} ${m.y+1.8}L${m.x-1.8} ${m.y}Z" fill="${hit?'var(--bad)':'var(--panel)'}" stroke="var(--bad)" stroke-width="1.2"/><text class="lbl zt3 mono" x="${m.x+2.4}" y="${m.y+.5}" font-size="1.4" stroke-width=".3">${esc(m.bin)}</text></g>`)}
-  $('#layers').innerHTML=h.join('');
-  $('#layers').classList.toggle('dim',!!selJob);
+  h.push('<g id="assetsG"></g>');
+  $('#layers').innerHTML=h.join('');renderAssets();
+  $('#layers').classList.toggle('dim',!!selJob&&!ctx);$('#layers').classList.toggle('ctx',ctx);
   svg.classList.toggle('nolabels',!UI.labels);
   if(UI.hover)applyHover(UI.hover);
   renderOverlay();
@@ -470,25 +474,30 @@ function hoverText(h){
   if(h.kind==='flow'){const f=elById(h.id);return`<b>${esc(f.name||'Layout line')}</b>`}
   if(h.kind==='matzone'){const z=elById(h.id);const c=zoneContents(z);return`<b>${esc(z.name)}</b>${z.jobId?' · Job '+esc(STATE.jobs[z.jobId].num):''}<br>${c.length} IFS part${c.length===1?'':'s'} · ${esc(z.loc||'no IFS location yet')}`}
   if(h.kind==='stock'){const p=elById(h.id);return`<b>${esc(catDesc(p.pn))}</b><br><span class="mono">${esc(p.pn)}</span> · qty ${p.qty}${p.jobId?' · Job '+esc(STATE.jobs[p.jobId].num):''}`}
+  if(h.kind==='asset'){const a=elById(h.id);return a?assetHover(a):''}
   if(h.kind==='mat'){const m=STATE.materials.find(m=>m.pn===h.id);return`<b>${esc(m.bin)}</b> · ${esc(m.pn)}<br>${esc(m.desc)} · qty ${m.qty}`}
   return'';
 }
 
 /* ================= right panel ================= */
 function crumbs(){
-  const parts=[`<button data-act="home">${esc(STATE.shops[UI.shop].name)}</button>`];const sel=UI.sel;
+  const parts=[`<button data-act="home">${esc(STATE.shops[UI.shop].name)}${UI.mode==='shop'?'':UI.mode==='safety'?' safety':' IT'}</button>`];const sel=UI.sel;
   if(sel.type==='job')parts.push(`<span>›</span><span class="cur">Job ${esc(STATE.jobs[sel.id].num)}</span>`);
   if(sel.type==='skid'){const k=skidById(sel.id);parts.push(`<span>›</span><button data-act="job" data-id="${k.jobId}">Job ${esc(STATE.jobs[k.jobId].num)}</button><span>›</span><span class="cur">${esc(k.tag)}</span>`)}
   if(sel.type==='part')parts.push(`<span>›</span><span class="cur">Part ${esc(sel.id)}</span>`);
   if(sel.type==='el'||sel.type==='mz'||sel.type==='stock'){const e=elById(sel.id);parts.push(`<span>›</span><span class="cur">${esc(e?(e.name||kindLabel(e)):'')}</span>`)}
   if(sel.type==='mat')parts.push(`<span>›</span><span class="cur">Material ${esc(sel.id)}</span>`);
+  if(sel.type==='asset'){const a=elById(sel.id);parts.push(`<span>›</span><span class="cur">${esc(a?a.tag:'')}</span>`)}
   if(sel.type!=='shop')parts.push(`<button class="back" data-act="up" title="Back (Esc)">← Back</button>`);
   return`<nav class="crumbs" aria-label="Breadcrumb">${parts.join('')}</nav>`;
 }
-function kindLabel(e){return{area:'Area',line:'Production line',station:'Station',flow:'Layout line',zone:'Customer zone',equip:'Equipment',matzone:'Material zone',stock:'Material'}[e.kind]||e.kind}
+function kindLabel(e){if(e.kind==='asset')return(window.ASSETS.TYPES[e.type]||{label:'Item'}).label;return{area:'Area',line:'Production line',station:'Station',flow:'Layout line',zone:'Customer zone',equip:'Equipment',matzone:'Material zone',stock:'Material'}[e.kind]||e.kind}
 function renderPanel(){
   const P=$('#panel');const sel=UI.sel;let h='';
   if(UI.edit&&UI.editSel)h=panelEditEl();
+  else if(sel.type==='asset')h=panelAsset(sel.id);
+  else if(UI.mode==='safety'&&sel.type==='shop')h=panelSafetyHome();
+  else if(UI.mode==='it'&&sel.type==='shop')h=panelITHome();
   else if(sel.type==='job')h=panelJob(sel.id);
   else if(sel.type==='skid')h=panelSkid(sel.id);
   else if(sel.type==='el')h=panelEl(sel.id);
@@ -500,6 +509,7 @@ function renderPanel(){
   const top=P.scrollTop;P.innerHTML=`<div class="pwrap">${h}</div>`;if(renderPanel.keep)P.scrollTop=top;renderPanel.keep=false;
 }
 function hoverCard(){const h=UI.hover;
+  if(UI.mode!=='shop'&&!h)return`<div class="hover-card empty" id="hoverCard">Move across the floor to preview an item.</div>`;
   if(!h)return`<div class="hover-card empty" id="hoverCard">Move across the floor to preview a job, skid or area. Click a customer zone for job details.</div>`;
   return`<div class="hover-card" id="hoverCard">${hoverText(h)}</div>`}
 function panelShop(){
@@ -508,14 +518,15 @@ function panelShop(){
   const jobs=[...new Set(ks.map(k=>k.jobId))];
   let h=`<div><p class="eyebrow">Shop overview</p><h2>${esc(sh.name)}</h2><p class="sub">${esc(sh.addr)}</p></div>`;
   h+=`<div class="sec">${hoverCard()}</div>`;
-  if(R.plan){
-    const lines=els().filter(e=>e.kind==='line');
+  const planLines=els().filter(e=>e.kind==='line');
+  if(R.plan&&planLines.length){
+    const lines=planLines;
     let dP=0,dA=0,wP=0,wA=0;lines.forEach(l=>{const p=STATE.plan[l.id];if(p){dP+=p.day;dA+=p.dayAct;wP+=p.week;wA+=p.weekAct}});
-    const mx=Math.max(...lines.map(l=>STATE.plan[l.id]?Math.max(STATE.plan[l.id].day,STATE.plan[l.id].dayAct):1));
+    const mx=Math.max(1,...lines.map(l=>STATE.plan[l.id]?Math.max(STATE.plan[l.id].day,STATE.plan[l.id].dayAct):1));
     h+=`<div class="sec"><h3>Production vs plan ${SRC('IFS')}</h3>
       <div class="tiles"><div class="tile"><span>Today, earned</span><b>${dA} h</b><span>plan ${dP} h</span></div>
-      <div class="tile"><span>Today</span><b>${dA>=dP?'+':'−'}${Math.abs(Math.round((dA/dP-1)*100))}%</b><span>${dA>=dP?'ahead':'behind'}</span></div>
-      <div class="tile"><span>This week</span><b>${wA>=wP?'+':'−'}${Math.abs(Math.round((wA/wP-1)*100))}%</b><span>${wA} / ${wP} h</span></div></div>
+      <div class="tile"><span>Today</span><b>${dP?(dA>=dP?'+':'−')+Math.abs(Math.round((dA/dP-1)*100))+'%':'—'}</b><span>${dP?(dA>=dP?'ahead':'behind'):'no plan yet'}</span></div>
+      <div class="tile"><span>This week</span><b>${wP?(wA>=wP?'+':'−')+Math.abs(Math.round((wA/wP-1)*100))+'%':'—'}</b><span>${wA} / ${wP} h</span></div></div>
       <div class="list" style="gap:6px">${lines.map(l=>{const p=STATE.plan[l.id]||{day:0,dayAct:0};const ok=p.dayAct>=p.day;return`<div class="plan-row"><span class="n">${esc(l.name)}</span><div class="bar" title="Plan ${p.day} h, earned ${p.dayAct} h"><i style="width:${p.dayAct/mx*100}%;--c:${ok?'var(--good)':'var(--warn)'}"></i><s style="left:${p.day/mx*100}%"></s></div><span class="v">${p.dayAct} / ${p.day} h</span></div>`}).join('')}</div>
       <p class="note">Bars are earned labor hours today; the tick is today’s plan.</p></div>`;
   }
@@ -664,6 +675,7 @@ function panelMat(pn){
 }
 function panelEditEl(){
   const e=elById(UI.editSel);if(!e){UI.editSel=null;return panelShop()}
+  if(e.kind==='asset')return panelEditAsset(e);
   let h=`<div><p class="eyebrow">Editing · ${kindLabel(e)}</p><h2>${esc(e.name||kindLabel(e))}</h2></div><form class="sec" id="elForm">`;
   if(e.kind==='matzone')h+=`<div class="field"><label for="el-job2">Job</label><select id="el-job2"><option value="">Shop stock (no job)</option>${Object.entries(STATE.jobs).map(([k,j])=>`<option value="${k}" ${k===e.jobId?'selected':''}>${j.num} · ${esc(j.customer)}</option>`).join('')}</select></div><div class="field"><label for="el-loc">IFS location code</label><input id="el-loc" class="mono" value="${esc(e.loc||'')}" placeholder="e.g. MC1-E-07"></div>`;
   if(e.kind==='stock')h+=`<div class="field"><label for="el-pn">IFS part</label><select id="el-pn">${catOptions().replace(`value="${e.pn}"`,`value="${e.pn}" selected`)}</select></div><div class="grid2"><div class="field"><label for="el-qty">Quantity</label><input id="el-qty" type="number" min="0" value="${e.qty}"></div><div class="field"><label for="el-job2">Job</label><select id="el-job2"><option value="">Shop stock</option>${Object.entries(STATE.jobs).map(([k,j])=>`<option value="${k}" ${k===e.jobId?'selected':''}>${j.num}</option>`).join('')}</select></div><div class="field"><label for="el-L">Length ft</label><input id="el-L" type="number" step=".5" min=".5" value="${e.L}"></div><div class="field"><label for="el-W">Width ft</label><input id="el-W" type="number" step=".5" min=".5" value="${e.W}"></div></div>`;
@@ -725,12 +737,139 @@ function panelPart(pn){
   <div class="sec"><h3>Where it is</h3><div class="list">${locs.map((l,i)=>`<button class="li" data-act="goloc" data-id="${i}"><span class="mono">${l.qty}</span><span class="t"><div>${esc(l.where)}</div><small>${STATE.shops[l.shop].name}${l.jobId?' · Job '+esc(STATE.jobs[l.jobId].num):''}</small></span><span>→</span></button>`).join('')||'<p class="note">Not on any floor yet.</p>'}</div></div>`;
 }
 
+
+/* ================= safety and IT layers ================= */
+// Items live in STATE.assets (one row each in the SafetyItems or ITDevices list). Admins place and move them in
+// Edit layout; safety users record inspections and IT users keep device details, both from the panel on a tablet.
+const A=window.ASSETS,AT=A.TYPES;
+const MODES=[['shop','Shop floor'],['safety','Safety'],['it','IT']];
+const modeOk=m=>m==='shop'||role().company==='RK';
+const assets=()=>(STATE.assets||[]).filter(a=>a.shop===UI.shop&&AT[a.type]);
+const typesOf=layer=>Object.keys(AT).filter(t=>AT[t].layer===layer);
+const canAsset=a=>{const R=role();return!!(R.edit||(a.layer==='safety'?R.safety:R.it))};
+const canSeeNet=()=>{const R=role();return!!(R.edit||R.it)};
+const today=()=>new Date().toISOString().slice(0,10);
+const addDays=(d,n)=>{const t=new Date(d+'T12:00:00');t.setDate(t.getDate()+n);return t.toISOString().slice(0,10)};
+const daysTo=d=>Math.round((new Date(d+'T12:00:00')-new Date(today()+'T12:00:00'))/864e5);
+function interval(a){return +a.intervalDays||(AT[a.type]||{}).interval||30}
+function nextDue(a){return a.lastInspected?addDays(a.lastInspected.slice(0,10),interval(a)):''}
+// inspection status of a safety item: overdue, due soon, ok, or never inspected
+function dueInfo(a){
+  if(a.layer!=='safety')return null;
+  if(a.status==='Out of service')return{cls:'bad',ring:'out',txt:'Out of service',rank:0};
+  const nd=nextDue(a);if(!nd)return{cls:'bad',ring:'bad',txt:'Never inspected',rank:1,days:-1e4};
+  const d=daysTo(nd);const soon=Math.max(1,Math.min(7,Math.round(interval(a)/4)));
+  if(d<0)return{cls:'bad',ring:'bad',txt:`Overdue ${-d} day${d===-1?'':'s'}`,rank:1,days:d};
+  if(a.status==='Needs attention')return{cls:'warn',ring:'warn',txt:'Needs attention',rank:2,days:d};
+  if(d<=soon)return{cls:'warn',ring:'warn',txt:d===0?'Due today':`Due in ${d} day${d===1?'':'s'}`,rank:3,days:d};
+  return{cls:'good',ring:'',txt:`OK · next ${nd}`,rank:9,days:d};
+}
+// service dates (annual maintenance, pads, batteries) coming up within 30 days
+function dateFlags(a){const out=[];for(const f of ['serviceDue','expires']){const v=a[f];if(!v)continue;const d=daysTo(v.slice(0,10));if(d<=30)out.push({f,d,txt:`${A.fieldLabel(a.type,f,f)} ${d<0?'passed':'in '+d+' d'} (${v.slice(0,10)})`,cls:d<0?'bad':'warn'})}return out}
+function needsDetails(a){return a.layer==='it'&&(!a.model||!a.serial)}
+function assetVisible(a){
+  if(UI.mode==='shop')return AT[a.type].onShop&&UI.layers.clock&&role().company==='RK';
+  return a.layer===UI.mode&&UI.layers['t_'+a.type]!==false;
+}
+function assetName(a){return a.label||AT[a.type].label}
+function assetWhere(a){const ar=STATE.elements.find(e=>e.kind==='area'&&e.shop===a.shop&&inPoly(a.x,a.y,e.pts));return ar?ar.name:nearStation(a)}
+function markerR(){return Math.max(1.1,Math.min(8,11/UI.view.s))}
+function renderAssets(){
+  const g=document.getElementById('assetsG');if(!g)return;const r=markerR();UI._mr=r;
+  g.innerHTML=assets().filter(assetVisible).map(a=>{const t=AT[a.type];const di=dueInfo(a);const sel=(UI.sel.type==='asset'&&UI.sel.id===a.id)||UI.editSel===a.id;
+    const ring=di&&di.ring?`<circle class="aring ${di.ring}" r="${r*1.32}"/>`:'';const off=a.status==='Out of service'||a.status==='Retired'||a.status==='Offline';
+    return`<g class="asset${sel?' sel':''}${off?' off':''}" data-kind="asset" data-id="${a.id}" transform="translate(${a.x} ${a.y})" style="color:${t.c}">${ring}<circle class="abg" r="${r}" fill="${t.c}"/>`+
+      `<g fill="#fff" transform="scale(${r*.78})">${t.glyph}</g>${UI.labels&&UI.view.s>3?`<text class="lbl" y="${r+1.9}" font-size="1.5" stroke-width=".35" text-anchor="middle">${esc(a.tag)}</text>`:''}</g>`}).join('');
+}
+function assetHover(a){const di=dueInfo(a);return`<b>${esc(assetName(a))}</b> · <span class="mono">${esc(a.tag)}</span><br>${AT[a.type].label}${di?' · '+di.txt:a.model?' · '+esc(a.model):''}`}
+function assetRow(a){const di=dueInfo(a);const fl=dateFlags(a);const t=AT[a.type];
+  return`<button class="li" data-act="asset" data-id="${a.id}"><span class="aico" style="--c:${t.c}"><svg viewBox="-1 -1 2 2"><g fill="#fff">${t.glyph}</g></svg></span><span class="t"><div>${esc(assetName(a))} <small class="mono">${esc(a.tag)}</small></div><small>${di?`<span class="pill ${di.cls}">${di.txt}</span> `:''}${fl.map(f=>`<span class="pill ${f.cls}">${esc(f.txt)}</span> `).join('')}${a.layer==='it'?esc([a.model,a.serial&&('SN '+a.serial)].filter(Boolean).join(' · ')||'Model and serial not entered'):''}</small></span><span>→</span></button>`}
+function panelSafetyHome(){
+  const all=assets().filter(a=>a.layer==='safety');const R=role();
+  const due=all.map(a=>({a,d:dueInfo(a),f:dateFlags(a)})).filter(x=>x.d.rank<9||x.f.length).sort((p,q)=>p.d.rank-q.d.rank||(p.d.days||0)-(q.d.days||0));
+  const over=all.filter(a=>dueInfo(a).rank<=1).length,soon=all.filter(a=>[2,3].includes(dueInfo(a).rank)).length;
+  let h=`<div><p class="eyebrow">Safety layout</p><h2>${esc(STATE.shops[UI.shop].name)} safety</h2><p class="sub">Fire extinguishers, eyewash stations, first aid kits and AEDs</p></div>`;
+  h+=`<div class="sec"><div class="tiles"><div class="tile"><span>Items</span><b>${all.length}</b><span>on this floor</span></div><div class="tile"><span>Overdue</span><b style="color:${over?'var(--bad)':'inherit'}">${over}</b><span>or out of service</span></div><div class="tile"><span>Due soon</span><b style="color:${soon?'var(--warn)':'inherit'}">${soon}</b><span>or needs attention</span></div></div></div>`;
+  h+=`<div class="sec"><h3>Needs attention (${due.length})</h3><div class="list">${due.map(x=>assetRow(x.a)).join('')||'<p class="note">Everything on this floor is inspected and in date.</p>'}</div></div>`;
+  for(const t of typesOf('safety')){const list=all.filter(a=>a.type===t).sort((p,q)=>p.tag.localeCompare(q.tag));if(!list.length)continue;
+    h+=`<details class="sec agrp"><summary><h3>${AT[t].plural} (${list.length})</h3></summary><div class="list">${list.map(assetRow).join('')}</div></details>`}
+  h+=`<div class="sec"><p class="note">${R.safety||R.edit?'Tap an item on the map or in a list to record an inspection. ':''}${R.edit?'Turn on <b>Edit layout</b> to place, move or remove items. ':''}Rings on the map: red is overdue or out of service, amber is due soon.</p></div>`;
+  return crumbs()+h;
+}
+function panelITHome(){
+  const all=assets().filter(a=>a.layer==='it');const R=role();const miss=all.filter(needsDetails);
+  let h=`<div><p class="eyebrow">IT layout</p><h2>${esc(STATE.shops[UI.shop].name)} network and devices</h2><p class="sub">Routers, switches, wireless access points, clock-in stations</p></div>`;
+  h+=`<div class="sec"><div class="tiles"><div class="tile"><span>Devices</span><b>${all.length}</b><span>on this floor</span></div><div class="tile"><span>Clock-in</span><b>${all.filter(a=>a.type==='clock').length}</b><span>stations</span></div><div class="tile"><span>Missing details</span><b style="color:${miss.length?'var(--warn)':'inherit'}">${miss.length}</b><span>model or serial</span></div></div></div>`;
+  if(miss.length)h+=`<div class="sec"><h3>Missing model or serial (${miss.length})</h3><div class="list">${miss.map(assetRow).join('')}</div></div>`;
+  for(const t of typesOf('it')){const list=all.filter(a=>a.type===t).sort((p,q)=>p.tag.localeCompare(q.tag));if(!list.length)continue;
+    h+=`<details class="sec agrp" ${t==='clock'?'open':''}><summary><h3>${AT[t].plural} (${list.length})</h3></summary><div class="list">${list.map(assetRow).join('')}</div></details>`}
+  if(!all.length)h+=`<div class="sec"><p class="note">No IT devices placed on this floor yet.</p></div>`;
+  h+=`<div class="sec"><p class="note">${R.it||R.edit?'Tap a device to enter its model, serial and network details. ':''}${R.edit?'Turn on <b>Edit layout</b> to place, move or remove devices. ':''}Clock-in stations also show on the Shop floor layout.</p></div>`;
+  return crumbs()+h;
+}
+function assetFields(a,can){
+  const F=a.layer==='safety'?A.SAFETY_FIELDS:A.IT_FIELDS;
+  const rows=F.filter(([f])=>a.layer!=='it'||canSeeNet()||!['mac','ip'].includes(f)).map(([f,l,type])=>{const lab=A.fieldLabel(a.type,f,l);const v=a[f]==null?'':String(a[f]);const id='af-'+f;
+    if(!can)return v?`<dt>${esc(lab)}</dt><dd class="${['serial','mac','ip','assetTag','firmware'].includes(f)?'mono':''}">${esc(type==='date'?v.slice(0,10):v)}</dd>`:'';
+    const ph=f==='intervalDays'?String((AT[a.type]||{}).interval||30):'';
+    if(type==='textarea')return`<div class="field" style="grid-column:1/-1"><label for="${id}">${esc(lab)}</label><textarea id="${id}" rows="2" data-af="${f}">${esc(v)}</textarea></div>`;
+    return`<div class="field"><label for="${id}">${esc(lab)}</label><input id="${id}" type="${type}" ${type==='number'?'min="1" inputmode="numeric"':''} ${['serial','mac','ip','assetTag'].includes(f)?'class="mono" autocapitalize="characters" spellcheck="false"':''} placeholder="${ph}" value="${esc(type==='date'?v.slice(0,10):v)}" data-af="${f}"></div>`});
+  const st=`<div class="field"><label for="af-status">Status</label><select id="af-status" data-af="status">${A.STATUS[a.layer].map(s=>`<option ${s===(a.status||'In service')?'selected':''}>${s}</option>`).join('')}</select></div>`;
+  if(!can){const kv=rows.join('');return`<dl class="kv"><dt>Status</dt><dd>${esc(a.status||'In service')}</dd>${kv}</dl>`}
+  return`<form class="grid2" id="assetForm" onsubmit="return false">${st}${rows.join('')}</form>`;
+}
+function inspectForm(a){
+  const t=AT[a.type];const d=UI.insp&&UI.insp.id===a.id?UI.insp:(UI.insp={id:a.id,res:t.checks.map(()=>null),at:today(),notes:'',photo:''});
+  const filled=d.res.filter(Boolean).length,fails=d.res.filter(r=>r==='f').length;
+  return`<details class="qc" ${dueInfo(a).rank<9||UI.inspOpen===a.id?'open':''} id="inspBox"><summary><b>Record inspection</b>${fails?`<span class="pill bad">${fails} fail</span>`:filled?`<span class="pill warn">${filled}/${t.checks.length}</span>`:'<span class="pill neutral">New</span>'}</summary>
+    ${t.checks.map((c,i)=>`<div class="qci"><span>${esc(c)}</span><span class="seg">${[['p','Pass'],['f','Fail'],['n','N/A']].map(([v,l])=>`<button class="${v}" aria-pressed="${d.res[i]===v}" data-act="inset" data-i="${i}" data-v="${v}">${l}</button>`).join('')}</span></div>`).join('')}
+    <div class="qci" style="grid-template-columns:1fr"><div class="grid2"><div class="field"><label for="in-at">Inspected on</label><input id="in-at" type="date" value="${esc(d.at)}" max="${today()}"></div>
+      <div class="field"><label>Photo (optional)</label><label class="photo" title="Attach a photo">${d.photo?'✓':'＋'}<input type="file" accept="image/*" capture="environment" id="in-photo" hidden></label></div>
+      <div class="field" style="grid-column:1/-1"><label for="in-notes">Notes${fails?' (what is wrong?)':''}</label><textarea id="in-notes" rows="2">${esc(d.notes)}</textarea></div></div>
+      <div class="btns"><button class="btn pri" data-act="insubmit" ${filled===t.checks.length?'':'disabled'}>Save inspection</button><button class="btn" data-act="inallpass">All pass</button><span class="note" style="align-self:center">${filled===t.checks.length?(fails?'Saves as Needs attention.':''):'Answer every item to save.'}</span></div></div></details>`;
+}
+function panelAsset(id){
+  const a=(STATE.assets||[]).find(x=>x.id===id);if(!a||!AT[a.type])return UI.mode==='shop'?panelShop():UI.mode==='safety'?panelSafetyHome():panelITHome();
+  const t=AT[a.type];const can=canAsset(a);const di=dueInfo(a);
+  let h=`<div><p class="eyebrow"><span class="sw" style="--c:${t.c}"></span>${t.label} · <span class="mono">${esc(a.tag)}</span></p><h2>${esc(assetName(a))}</h2><p class="sub">${esc(STATE.shops[a.shop].name)} · ${esc(assetWhere(a))}</p></div>`;
+  if(a.layer==='safety'){
+    h+=`<div class="sec"><div class="tiles"><div class="tile"><span>Status</span><b style="font-size:16px;color:var(--${di.cls})">${esc(di.txt.replace(/ · next.*/,''))}</b><span>${esc(a.status||'In service')}</span></div><div class="tile"><span>Last inspected</span><b>${esc((a.lastInspected||'').slice(0,10)||'Never')}</b><span>${esc(a.inspectedBy||'')}</span></div><div class="tile"><span>Next due</span><b>${esc(nextDue(a)||'Now')}</b><span>every ${interval(a)} days</span></div></div>
+      ${dateFlags(a).map(f=>`<span class="pill ${f.cls}" style="margin-top:6px">${esc(f.txt)}</span>`).join(' ')}</div>`;
+    if(role().safety||role().edit)h+=`<div class="sec">${inspectForm(a)}</div>`;
+  }
+  h+=`<div class="sec"><h3>${a.layer==='safety'?'Details':'Device details'}</h3>${can?'':`<p class="note">Read only. ${a.layer==='safety'?'Safety':'IT'} users and administrators can change these.</p>`}${assetFields(a,can)}
+    ${a.layer==='it'?`<div class="sn-row" style="margin-top:8px">${can?`<label class="photo" title="Nameplate photo">${a.photo?'✓':'＋'}<input type="file" accept="image/*" capture="environment" id="af-photo" hidden></label><span class="note">Nameplate photo</span>`:''}${a.photo?` <a class="note" href="${esc(a.photo)}" target="_blank" rel="noopener">Open photo</a>`:''}</div>`:''}
+    ${a.updatedBy?`<p class="note">Last changed by ${esc(a.updatedBy)}${a.updatedAt?' on '+esc(a.updatedAt.slice(0,10)):''}</p>`:''}</div>`;
+  if(a.layer==='safety'){const hist=a.inspections||[];
+    h+=`<div class="sec"><h3>Inspection history</h3>${hist.length?`<div class="hist">${hist.slice(0,20).map(i=>`<div><time>${esc((i.at||'').slice(0,10))}</time><span><b class="${i.result==='Pass'?'':'bad'}">${esc(i.result)}</b> · ${esc(i.byName||i.by||'')}${i.fails&&i.fails.length?'<br>Failed: '+i.fails.map(esc).join('; '):''}${i.notes?'<br>'+esc(i.notes):''}${i.photo?` · <a href="${esc(i.photo)}" target="_blank" rel="noopener">photo</a>`:''}</span></div>`).join('')}</div>`:'<p class="note">No inspections recorded yet.</p>'}</div>`}
+  if(role().edit)h+=`<div class="sec"><p class="note">To move or remove this ${a.layer==='safety'?'item':'device'}, turn on <b>Edit layout</b> in the ${a.layer==='safety'?'Safety':'IT'} layout and drag it.</p></div>`;
+  return crumbs()+h;
+}
+function panelEditAsset(a){
+  const t=AT[a.type];
+  return`<div><p class="eyebrow">Editing · ${t.label}</p><h2>${esc(assetName(a))}</h2></div>
+  <form class="sec grid2" id="elForm"><div class="field"><label for="el-atype">Type</label><select id="el-atype">${typesOf(a.layer).map(k=>`<option value="${k}" ${k===a.type?'selected':''}>${AT[k].label}</option>`).join('')}</select></div>
+  <div class="field"><label for="el-atag">Tag</label><input id="el-atag" class="mono" value="${esc(a.tag)}"></div></form>
+  <div class="sec">${assetFields(a,true)}</div>
+  <div class="sec"><div class="btns"><button class="btn danger" data-act="delel">Delete</button><button class="btn" data-act="desel">Done</button></div><p class="note">Drag it on the map to move it. Delete removes it from the ${a.layer==='safety'?'SafetyItems':'ITDevices'} list (its inspection history stays). Ctrl+Z undoes.</p></div>`;
+}
+function placeAsset(w){
+  const type=UI.drawAsset&&AT[UI.drawAsset]&&AT[UI.drawAsset].layer===UI.mode?UI.drawAsset:typesOf(UI.mode)[0];
+  pushUndo();STATE.assets=STATE.assets||[];
+  const a={id:uid('a'),kind:'asset',layer:AT[type].layer,type,shop:UI.shop,x:snap(w[0]),y:snap(w[1]),tag:A.nextTag(STATE.assets,type,UI.shop),label:'',status:'In service',inspections:[],updatedBy:me().name,updatedAt:today()};
+  STATE.assets.push(a);UI.editSel=a.id;save();renderLayers();renderPanel();toast(`${AT[type].label} ${a.tag} placed`);
+}
+function setMode(m){if(!modeOk(m))m='shop';UI.mode=m;UI.tool='select';UI.draft=null;UI.editSel=null;if(UI.sel.type!=='job'&&UI.sel.type!=='asset')UI.sel={type:'shop'};if(UI.sel.type==='asset'){const a=(STATE.assets||[]).find(x=>x.id===UI.sel.id);if(!a||a.layer!==m)UI.sel={type:'shop'}}
+  document.body.dataset.mode=m;renderRibbon();renderEditBar();renderLayers();renderPanel()}
+
 /* ================= edit bar ================= */
 function renderEditBar(){
   const b=$('#editBar');b.hidden=!UI.edit;if(!UI.edit)return;
   const T=(id,label,c,kind,type)=>`<button class="tool" aria-pressed="${UI.tool===id}" data-tool="${id}" data-kind="${kind||''}" data-type="${type||''}"><i style="--c:${c}"></i>${label}</button>`;
   const mzJob=`<select id="eb-mzjob" aria-label="Job"><option value="">Shop stock (no job)</option>${Object.entries(STATE.jobs).map(([k,j])=>`<option value="${k}" ${k===UI.drawMzJob?'selected':''}>${j.num} · ${esc(j.customer)}</option>`).join('')}</select>`;
   const matTools=`<h4>Build material</h4>${T('matzone','Material zone','#2d8f9a','matzone')}${UI.tool==='matzone'?mzJob:''}${T('stock','Material piece','#5d6a73','stock')}${UI.tool==='stock'?`<select id="eb-pn" aria-label="IFS part">${catOptions().replace(`value="${UI.drawPn}"`,`value="${UI.drawPn}" selected`)}</select>`+mzJob:''}`;
+  if(UI.mode!=='shop'){const ty=typesOf(UI.mode);if(!ty.includes(UI.drawAsset))UI.drawAsset=ty[0];
+    b.innerHTML=`<h4>Edit ${UI.mode==='safety'?'safety':'IT'} layout</h4>${T('select','Select / move','var(--ink)')}${T('asset',UI.mode==='safety'?'Place safety item':'Place IT device',AT[UI.drawAsset].c,'asset')}${UI.tool==='asset'?`<select id="eb-asset" aria-label="Type">${ty.map(k=>`<option value="${k}" ${k===UI.drawAsset?'selected':''}>${AT[k].label}</option>`).join('')}</select>`:''}<p class="hint">${UI.tool==='asset'?'Click the floor to place it. It gets the next tag number.':'Click an item to edit it, or drag it to move it.'}</p>`;return}
   if(!role().edit){b.innerHTML=`<h4>Edit material</h4>${T('select','Select / move','var(--ink)')}${matTools}<p class="hint">${UI.tool==='stock'?'Click the floor to place a piece. R rotates it.':UI.tool==='matzone'?'Click to add corners. Double-click or Enter finishes; Esc cancels.':'Click a material zone or piece to edit it.'}</p>`;return}
   b.innerHTML=`<h4>Edit layout</h4>${T('select','Select / move','var(--ink)')}
     ${T('area','Area polygon',AREA_TYPES[UI.drawType]?AREA_TYPES[UI.drawType].c:'#888','area')}
@@ -753,6 +892,7 @@ svg.addEventListener('pointerdown',e=>{
   const w=toWorld(e);const g=e.target.closest('[data-kind]');const kind=g&&g.dataset.kind;
   if(UI.measuring){if(!UI.measure||UI.measure.b)UI.measure={a:w};else UI.measure.b=w;renderOverlay();return}
   if(UI.edit&&UI.tool!=='select'){
+    if(UI.tool==='asset'){placeAsset(w);return}
     if(UI.tool==='stock'){pushUndo();const q={id:uid('e'),shop:UI.shop,kind:'stock',pn:UI.drawPn||Object.keys(STATE.catalog)[0],x:snap(w[0]),y:snap(w[1]),L:4,W:4,rot:0,jobId:UI.drawMzJob||null,qty:1,name:''};STATE.elements.push(q);UI.editSel=q.id;save();renderLayers();renderPanel();return}
     if(UI.tool==='equip'){pushUndo();const q={id:uid('e'),shop:UI.shop,kind:'equip',libId:UI.equipLib,x:snap(w[0]),y:snap(w[1]),rot:0,name:''};STATE.elements.push(q);UI.editSel=q.id;save();renderLayers();renderPanel();return}
     const now=Date.now(),lc=UI.lastClick;UI.lastClick={t:now,x:e.clientX,y:e.clientY};
@@ -802,6 +942,7 @@ function onClick(g){
   if(kind==='zone')return select({type:'job',id:g.dataset.job});
   if(kind==='skid')return select({type:'skid',id:g.dataset.id});
   if(kind==='mat'){UI.matHit=g.dataset.id;return select({type:'mat',id:g.dataset.id})}
+  if(kind==='asset')return select({type:'asset',id:g.dataset.id});
   if(kind==='matzone')return select({type:'mz',id:g.dataset.id});
   if(kind==='stock')return select({type:'stock',id:g.dataset.id});
   if(kind==='station'){const k=STATE.skids.find(k=>k.stationId===g.dataset.id);if(k&&canSeeJob(k.jobId))return select({type:'skid',id:k.id})}
@@ -845,11 +986,11 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Backspace'&&UI.draft){UI.draft.pts.pop();renderOverlay();e.preventDefault();return}
   if((e.key==='Delete'||e.key==='Backspace')&&UI.edit&&UI.editSel){delEl();e.preventDefault();return}
   if((e.key==='r'||e.key==='R')){if(UI.edit&&UI.editSel){rotEl()}else if(UI.sel.type==='skid'&&role().move){rotSkid()}}
-  if(e.key==='z'&&(e.ctrlKey||e.metaKey)&&undo.length){const s=JSON.parse(undo.pop());STATE.elements=s.e;STATE.skids=s.k;save();renderLayers();renderPanel();toast('Undone')}
+  if(e.key==='z'&&(e.ctrlKey||e.metaKey)&&undo.length){const s=JSON.parse(undo.pop());STATE.elements=s.e;STATE.skids=s.k;STATE.assets=s.a||STATE.assets;save();renderLayers();renderPanel();toast('Undone')}
   if(e.key==='+'||e.key==='=')zoomBy(1.25);if(e.key==='-')zoomBy(.8);
 });
 function zoomBy(f){const r=stage$.getBoundingClientRect();zoomAt(UI.view.s*f,r.width/2,r.height/2)}
-function delEl(){const e=elById(UI.editSel);if(!e)return;pushUndo();STATE.elements=STATE.elements.filter(x=>x!==e);if(e.kind==='station'){const ln=elById(e.lineId);if(ln&&ln.stations)ln.stations=ln.stations.filter(s=>s!==e.id)}UI.editSel=null;save();renderLayers();renderPanel();toast(kindLabel(e)+' deleted. Ctrl+Z to undo.')}
+function delEl(){const e=elById(UI.editSel);if(!e)return;pushUndo();STATE.elements=STATE.elements.filter(x=>x!==e);if(e.kind==='asset')STATE.assets=STATE.assets.filter(x=>x!==e);if(e.kind==='station'){const ln=elById(e.lineId);if(ln&&ln.stations)ln.stations=ln.stations.filter(s=>s!==e.id)}UI.editSel=null;save();renderLayers();renderPanel();toast(kindLabel(e)+' deleted. Ctrl+Z to undo.')}
 function rotEl(){const e=elById(UI.editSel);if(e&&(e.kind==='equip'||e.kind==='stock')){pushUndo();e.rot=e.rot?0:90;save();renderLayers()}}
 function rotSkid(){const k=skidById(UI.sel.id);if(!k)return;k.rot=k.rot?0:90;k.history.push({at:new Date().toISOString().slice(0,10),txt:'Rotated 90°'});save();renderLayers();renderPanel()}
 
@@ -872,6 +1013,10 @@ $('#panel').addEventListener('click',e=>{
   if(a==='qcsubmit'){const k=skidById(UI.sel.id);const q=k.qc[b.dataset.t];q.done=true;q.by=role().label;q.at=new Date().toISOString().slice(0,10);q.acc=true;k.history.push({at:q.at,txt:QC_TEMPLATES.find(t=>t.id===b.dataset.t).name+' submitted to ACC'});UI.openQc=b.dataset.t;save();renderPanel.keep=true;renderPanel();toast('Checklist submitted. Sample sync to ACC Forms.')}
   if(a==='qcreopen'){const k=skidById(UI.sel.id);k.qc[b.dataset.t].done=false;UI.openQc=b.dataset.t;save();renderPanel.keep=true;renderPanel()}
   if(a==='reqadd'||a==='reqdel'){const k=skidById(UI.sel.id);const list=editableReqs(k);if(a==='reqadd')list.push({id:uid('r'),item:'New item',model:'MODEL',qty:1});else list.splice(+b.dataset.i,1);save();renderPanel.keep=true;renderPanel()}
+  if(a==='asset'){const x=elById(id);if(!x)return;if(x.shop!==UI.shop)setShop(x.shop,true);if(x.layer!==UI.mode&&!(UI.mode==='shop'&&AT[x.type].onShop))setMode(x.layer);select({type:'asset',id});centerOn(x.x,x.y,Math.max(UI.view.s,4))}
+  if(a==='inset'){UI.insp.res[+b.dataset.i]=b.dataset.v;UI.inspOpen=UI.insp.id;renderPanel.keep=true;renderPanel()}
+  if(a==='inallpass'){UI.insp.res=UI.insp.res.map(r=>r||'p');UI.inspOpen=UI.insp.id;renderPanel.keep=true;renderPanel()}
+  if(a==='insubmit')submitInspection();
   if(a==='delel')delEl();
   if(a==='rotel')rotEl();
   if(a==='desel'){UI.editSel=null;renderLayers();renderPanel()}
@@ -882,8 +1027,21 @@ $('#panel').addEventListener('click',e=>{
 });
 $('#panel').addEventListener('toggle',e=>{if(e.target.matches&&e.target.matches('details.qc')&&e.target.open)UI.openQc=e.target.dataset.qc},true);
 function editableReqs(k){if(k.uniqueReqs)return k.uniqueReqs;return STATE.partReqs[k.part]=STATE.partReqs[k.part]||[]}
+$('#panel').addEventListener('input',e=>{const t=e.target;if(t.id==='in-notes'&&UI.insp)UI.insp.notes=t.value;if(t.id==='in-at'&&UI.insp)UI.insp.at=t.value||today()});
+function submitInspection(){const d=UI.insp;const a=elById(d&&d.id);if(!a)return;const t=AT[a.type];
+  const fails=t.checks.filter((c,i)=>d.res[i]==='f');const result=fails.length?'Needs attention':'Pass';
+  const at=d.at>today()?today():d.at;
+  (a.inspections=a.inspections||[]).unshift({at,by:UI.user,byName:me().name,result,checks:t.checks.map((c,i)=>({c,r:d.res[i]})),fails,notes:d.notes.trim(),photo:d.photo});
+  a.lastInspected=at;a.inspectedBy=me().name;a.inspectedByEmail=UI.user;a.lastResult=result;
+  if(fails.length&&(!a.status||a.status==='In service'))a.status='Needs attention';if(!fails.length&&a.status==='Needs attention')a.status='In service';
+  UI.insp=null;UI.inspOpen=null;save();renderLayers();renderPanel.keep=true;renderPanel();toast(`${a.tag} inspection saved: ${result}`)}
 $('#panel').addEventListener('change',e=>{
-  const t=e.target;const k=UI.sel.type==='skid'?skidById(UI.sel.id):null;
+  const t=e.target;
+  if(UI.sel.type==='asset'||(UI.edit&&UI.editSel&&(elById(UI.editSel)||{}).kind==='asset')){const a=elById(UI.edit&&UI.editSel?UI.editSel:UI.sel.id);
+    if(a&&t.dataset.af!==undefined&&canAsset(a)){const f=t.dataset.af;let v=t.value.trim();if(f==='intervalDays')v=v?Math.max(1,Math.round(+v)||1):'';if(f==='mac')v=v.toUpperCase();a[f]=v;a.updatedBy=me().name;a.updatedAt=today();save();renderLayers();renderPanel.keep=true;renderPanel();return}
+    if(a&&t.id==='in-photo'&&t.files[0]){window.LIVE.uploadAssetPhoto(a,t.files[0],'Inspection').then(url=>{if(url&&UI.insp&&UI.insp.id===a.id){UI.insp.photo=url;UI.inspOpen=a.id;renderPanel.keep=true;renderPanel()}});return}
+    if(a&&t.id==='af-photo'&&t.files[0]){window.LIVE.uploadAssetPhoto(a,t.files[0],'Nameplate').then(url=>{if(url){a.photo=url;a.updatedBy=me().name;a.updatedAt=today();save();renderPanel.keep=true;renderPanel()}});return}
+    if(a&&UI.edit&&(t.id==='el-atype'||t.id==='el-atag')){pushUndo();if(t.id==='el-atype')a.type=t.value;else a.tag=t.value.trim()||a.tag;save();renderLayers();renderPanel();return}}const k=UI.sel.type==='skid'?skidById(UI.sel.id):null;
   if(t.dataset.sn!==undefined&&k){const v=t.value.trim();if(v)k.serials[t.dataset.sn]={sn:v,by:role().label,at:new Date().toISOString().slice(0,10)};else delete k.serials[t.dataset.sn];save();renderPanel.keep=true;renderPanel();return}
   if(t.dataset.photo!==undefined&&k&&t.files[0]){const fr=new FileReader();fr.onload=()=>{PHOTOS[k.id+'|'+t.dataset.photo]=fr.result;renderPanel.keep=true;renderPanel();window.LIVE.uploadPhoto(k,t.dataset.photo,t.files[0])};fr.readAsDataURL(t.files[0]);return}
   if(t.id==='reqMode'&&k){if(t.value==='unique')k.uniqueReqs=JSON.parse(JSON.stringify(STATE.partReqs[k.part]||[]));else k.uniqueReqs=null;save();renderPanel.keep=true;renderPanel();return}
@@ -921,14 +1079,18 @@ function focusJob(jid){const zs=STATE.elements.filter(z=>z.kind==='zone'&&z.jobI
 function renderRibbon(){
   $('#shopSel').innerHTML=Object.entries(STATE.shops).map(([k,s])=>`<option value="${k}" ${k===UI.shop?'selected':''}>${esc(s.name)}</option>`).join('');
   $('#roleSel').innerHTML=Object.entries(STATE.roles).sort((a,b)=>(a[1].company==='RK'?0:1)-(b[1].company==='RK'?0:1)).map(([rid,r])=>{const us=Object.entries(STATE.users).filter(([,u])=>u.role===rid).sort((a,b)=>a[1].name.localeCompare(b[1].name));return us.length?`<optgroup label="${esc(r.label)}">${us.map(([id,u])=>`<option value="${id}" ${id===UI.user?'selected':''}>${esc(u.name)} · ${esc(r.short||r.label)}${u.company?' · '+esc(u.company):''}</option>`).join('')}</optgroup>`:''}).join('');
-  $('#layerChips').innerHTML='<span class="lbl">Layers</span>'+LAYERS.map(([k,l,c])=>`<button class="chip" style="--c:${c}" aria-pressed="${UI.layers[k]}" data-layer="${k}"><i></i>${l}</button>`).join('');
-  const R=role();$('#editBtn').hidden=!(R.edit||R.mat);$('#editBtn').textContent=R.edit?'Edit layout':'Edit material';$('#libBtn').hidden=!R.edit;$('#setBtn').hidden=!R.edit;$('#pdfBtn').hidden=R.company!=='RK';$('#moveBtn').hidden=!R.move;$('#searchBox').hidden=R.company!=='RK';
+  if(!modeOk(UI.mode))UI.mode='shop';document.body.dataset.mode=UI.mode;
+  $('#modeSel').hidden=role().company!=='RK';$('#modeSel').innerHTML=MODES.map(([k,l])=>`<button aria-pressed="${UI.mode===k}" data-mode="${k}">${l}</button>`).join('');
+  const chips=UI.mode==='shop'?LAYERS.filter(l=>l[0]!=='clock'||role().company==='RK'):typesOf(UI.mode).map(t=>['t_'+t,AT[t].plural,AT[t].c]);
+  $('#layerChips').innerHTML='<span class="lbl">Layers</span>'+chips.map(([k,l,c])=>`<button class="chip" style="--c:${c}" aria-pressed="${UI.layers[k]!==false}" data-layer="${k}"><i></i>${l}</button>`).join('');
+  const R=role();$('#editBtn').hidden=UI.mode==='shop'?!(R.edit||R.mat):!R.edit;$('#editBtn').textContent=R.edit?'Edit layout':'Edit material';$('#libBtn').hidden=!R.edit||UI.mode!=='shop';$('#moveBtn').hidden=!R.move||UI.mode!=='shop';$('#searchBox').hidden=R.company!=='RK'||UI.mode!=='shop';$('#setBtn').hidden=!R.edit;$('#pdfBtn').hidden=R.company!=='RK';
   $('#editBtn').setAttribute('aria-pressed',UI.edit);$('#moveBtn').setAttribute('aria-pressed',UI.move);document.querySelector('.who').hidden=!window.LIVE.isAdmin();
 }
-$('#layerChips').addEventListener('click',e=>{const b=e.target.closest('[data-layer]');if(!b)return;UI.layers[b.dataset.layer]=!UI.layers[b.dataset.layer];b.setAttribute('aria-pressed',UI.layers[b.dataset.layer]);renderLayers()});
+$('#layerChips').addEventListener('click',e=>{const b=e.target.closest('[data-layer]');if(!b)return;UI.layers[b.dataset.layer]=UI.layers[b.dataset.layer]===false;b.setAttribute('aria-pressed',UI.layers[b.dataset.layer]);renderLayers()});
+$('#modeSel').addEventListener('click',e=>{const b=e.target.closest('[data-mode]');if(b&&b.dataset.mode!==UI.mode)setMode(b.dataset.mode)});
 function setShop(s,keepView){UI.shop=s;UI.draft=null;UI.editSel=null;UI.measure=null;$('#shopSel').value=s;renderPlan();if(!keepView)fit();else{const r=stage$.getBoundingClientRect();const[x,y,w,h]=vbOf(s);fitS=Math.min((r.width-32)/w,(r.height-112)/h)}if(UI.sel.type!=='shop'&&UI.sel.type!=='job')UI.sel={type:'shop'};renderLayers();renderPanel()}
 $('#shopSel').addEventListener('change',e=>{UI.sel={type:'shop'};setShop(e.target.value)});
-$('#roleSel').addEventListener('change',e=>{UI.user=e.target.value;try{localStorage.setItem(KEY+'-user',UI.user)}catch(_){}setEdit(false);if(!role().move)setMove(false);
+$('#roleSel').addEventListener('change',e=>{UI.user=e.target.value;try{localStorage.setItem(KEY+'-user',UI.user)}catch(_){}setEdit(false);if(!role().move)setMove(false);if(!modeOk(UI.mode)){UI.mode='shop';renderEditBar()}if(UI.sel.type==='asset'&&!modeOk('it'))UI.sel={type:'shop'};
   if(UI.sel.type==='job'&&!canSeeJob(UI.sel.id))UI.sel={type:'shop'};if(UI.sel.type==='skid'&&!canSeeJob((skidById(UI.sel.id)||{}).jobId))UI.sel={type:'shop'};if(UI.sel.type==='mat'&&role().company!=='RK')UI.sel={type:'shop'};
   renderRibbon();renderLayers();renderPanel();const nj=Object.keys(STATE.jobs).filter(canSeeJob).length;toast(`Viewing as ${me().name}: ${nj} of ${Object.keys(STATE.jobs).length} jobs visible`)});
 function setEdit(on){UI.edit=on;UI.draft=null;UI.editSel=null;UI.tool='select';if(on){setMove(false);UI.measuring=false;$('#measureBtn').setAttribute('aria-pressed','false')}$('#editBtn').setAttribute('aria-pressed',on);svg.classList.toggle('drawing',false);renderEditBar();renderLayers();renderPanel()}
@@ -936,7 +1098,7 @@ function setMove(on){UI.move=on;$('#moveBtn').setAttribute('aria-pressed',on);if
 $('#editBtn').addEventListener('click',()=>setEdit(!UI.edit));
 $('#moveBtn').addEventListener('click',()=>setMove(!UI.move));
 $('#editBar').addEventListener('click',e=>{const b=e.target.closest('[data-tool]');if(!b)return;UI.tool=b.dataset.tool;UI.draft=null;if(UI.tool==='zone'&&!UI.drawJob)UI.drawJob=Object.keys(STATE.jobs)[0];svg.classList.toggle('drawing',UI.tool!=='select');renderEditBar();renderOverlay()});
-$('#editBar').addEventListener('change',e=>{if(e.target.id==='eb-mzjob')UI.drawMzJob=e.target.value;if(e.target.id==='eb-pn')UI.drawPn=e.target.value;if(e.target.id==='eb-area')UI.drawType=e.target.value;if(e.target.id==='eb-job')UI.drawJob=e.target.value;if(e.target.id==='eb-lib')UI.equipLib=e.target.value;renderEditBar()});
+$('#editBar').addEventListener('change',e=>{if(e.target.id==='eb-mzjob')UI.drawMzJob=e.target.value;if(e.target.id==='eb-pn')UI.drawPn=e.target.value;if(e.target.id==='eb-area')UI.drawType=e.target.value;if(e.target.id==='eb-job')UI.drawJob=e.target.value;if(e.target.id==='eb-lib')UI.equipLib=e.target.value;if(e.target.id==='eb-asset')UI.drawAsset=e.target.value;renderEditBar()});
 
 /* material search */
 $('#matSearch').addEventListener('input',e=>{const q=e.target.value.trim().toLowerCase();const box=$('#matResults');if(q.length<2){box.hidden=true;return}
@@ -955,16 +1117,16 @@ $('#viewsBtn').onclick=()=>toggleViews($('#viewsMenu').hidden);
 function toggleViews(open){const m=$('#viewsMenu');m.hidden=!open;$('#viewsBtn').setAttribute('aria-expanded',open);if(open)renderViews()}
 function renderViews(){
   const R=role();const mine=STATE.views.filter(v=>v.scope==='personal'&&v.owner===UI.role),shared=STATE.views.filter(v=>v.scope==='shared');
-  const item=v=>`<button class="mi" data-view="${v.id}"><span>${esc(v.name)}</span><small>${STATE.shops[v.shop].name}</small>${(v.owner===UI.role||(R.edit&&v.scope==='shared'))?`<span class="x" data-delview="${v.id}" role="button" aria-label="Delete view" title="Delete view">×</span>`:''}</button>`;
+  const item=v=>`<button class="mi" data-view="${v.id}"><span>${esc(v.name)}</span><small>${STATE.shops[v.shop].name}${v.mode&&v.mode!=='shop'?(v.mode==='it'?' IT':' safety'):''}</small>${(v.owner===UI.role||(R.edit&&v.scope==='shared'))?`<span class="x" data-delview="${v.id}" role="button" aria-label="Delete view" title="Delete view">×</span>`:''}</button>`;
   $('#viewsMenu').innerHTML=`<h4>Shared views</h4>${shared.map(item).join('')||'<p class="hint">None yet.</p>'}<h4>My views</h4>${mine.map(item).join('')||'<p class="hint">Frame the floor the way you like, then save it here.</p>'}
     <form id="saveView"><label class="hint" for="vname" style="padding:0">Save current view</label><input id="vname" class="field" style="border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--panel)" placeholder="e.g. Line 5 morning walk" required>
     ${R.edit?'<label class="hint" style="padding:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="vshared"> Share with everyone</label>':''}<button class="btn pri" type="submit">Save view</button></form>`;
 }
 $('#viewsMenu').addEventListener('click',e=>{const d=e.target.closest('[data-delview]');if(d){e.stopPropagation();STATE.views=STATE.views.filter(v=>v.id!==d.dataset.delview);save();renderViews();return}
   const b=e.target.closest('[data-view]');if(!b)return;const v=STATE.views.find(v=>v.id===b.dataset.view);if(v.shop!==UI.shop){UI.sel={type:'shop'};setShop(v.shop,true)}
-  if(v.layers)Object.assign(UI.layers,v.layers);renderRibbon();renderLayers();centerOn(v.cx,v.cy,v.s);toggleViews(false);toast('View: '+v.name)});
+  if(v.mode&&v.mode!==UI.mode&&modeOk(v.mode))setMode(v.mode);if(v.layers)Object.assign(UI.layers,v.layers);renderRibbon();renderLayers();centerOn(v.cx,v.cy,v.s);toggleViews(false);toast('View: '+v.name)});
 $('#viewsMenu').addEventListener('submit',e=>{e.preventDefault();const name=$('#vname').value.trim();if(!name)return;const[cx,cy]=viewCenter();
-  STATE.views.push({id:uid('v'),name,shop:UI.shop,cx:Math.round(cx),cy:Math.round(cy),s:+UI.view.s.toFixed(3),layers:{...UI.layers},scope:$('#vshared')&&$('#vshared').checked?'shared':'personal',owner:UI.role});save();renderViews();toast('Saved view “'+name+'”')});
+  STATE.views.push({id:uid('v'),name,shop:UI.shop,cx:Math.round(cx),cy:Math.round(cy),s:+UI.view.s.toFixed(3),layers:{...UI.layers},mode:UI.mode,scope:$('#vshared')&&$('#vshared').checked?'shared':'personal',owner:UI.role});save();renderViews();toast('Saved view “'+name+'”')});
 
 /* ================= modals ================= */
 function openModal(title,body){const m=$('#modal');m.hidden=false;m.innerHTML=`<div class="scrim" data-close="1"><div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><header><h3>${esc(title)}</h3><button class="btn" data-close="1">Close</button></header><div class="mbody">${body}</div></div></div>`}

@@ -73,6 +73,7 @@ button{cursor:pointer}
 .search input::placeholder{color:var(--chrome-muted)}
 .search svg{position:absolute;left:8px;top:8px;width:13px;height:13px;stroke:var(--chrome-muted);fill:none}
 .who{display:flex;flex-direction:column;gap:1px}
+.who[hidden],.modesw[hidden]{display:none}
 .who label{font-family:var(--f-label);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--chrome-muted)}
 
 main{display:grid;grid-template-columns:minmax(0,1fr) 380px;min-height:0}
@@ -108,6 +109,26 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 380px;min-height:0}
 .equip{stroke-width:1px}
 .mat{cursor:pointer}
 .stock .pulse,.mat .pulse{fill:none;stroke:var(--bad);stroke-width:2px;animation:pulse 1.4s ease-out infinite;transform-box:fill-box;transform-origin:center}
+/* safety and IT layers */
+.modesw{display:inline-flex;border:1px solid #3a4b57;border-radius:7px;overflow:hidden;flex:none}
+.modesw button{border:0;background:transparent;color:var(--chrome-muted);padding:6px 11px;font-weight:600;font-size:13px}
+.modesw button+button{border-left:1px solid #3a4b57}
+.modesw button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+#layers.ctx > g:not(#assetsG){opacity:.38;pointer-events:none}
+.asset{cursor:pointer}
+#layers .asset g,#layers .asset g *,#layers .asset text{vector-effect:none}
+.asset .abg{stroke:var(--halo);stroke-width:1.2px}
+.asset.sel .abg,.asset.hl .abg,.asset:hover .abg{stroke:var(--sel);stroke-width:3px}
+.asset.off .abg{fill-opacity:.45}
+.aring{fill:none;stroke-width:2.4px}
+.aring.bad{stroke:var(--bad)}.aring.warn{stroke:var(--warn)}.aring.out{stroke:var(--muted);stroke-dasharray:3 2}
+.aico{width:26px;height:26px;border-radius:50%;background:var(--c);display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--c)}
+.aico svg{width:17px;height:17px;overflow:visible}
+.agrp > summary{cursor:pointer;list-style:none}.agrp > summary::-webkit-details-marker{display:none}
+.agrp > summary h3::before{content:"▸ ";color:var(--muted)}.agrp[open] > summary h3::before{content:"▾ "}
+.hist b.bad{color:var(--bad)}
+#assetForm{gap:8px}
+@media (pointer:coarse){.seg button{padding:8px 12px;font-size:13px}.modesw button{padding:8px 13px}#panel .field input,#panel .field select,#panel .field textarea{padding:9px 10px;font-size:16px}}
 @keyframes pulse{from{opacity:1;transform:scale(.4)}to{opacity:0;transform:scale(2.2)}}
 @media (prefers-reduced-motion:reduce){.stock .pulse,.mat .pulse{animation:none;opacity:.8}}
 .lbl{font-family:var(--f-label);font-weight:600;fill:var(--ink);paint-order:stroke;stroke:var(--halo);stroke-linejoin:round;pointer-events:none}
@@ -275,6 +296,8 @@ td input[type=color]{padding:0;height:26px;width:40px;min-width:40px}
 <style>
 #liveGate{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:var(--bg);padding:16px}
 #liveGate[hidden]{display:none}
+#editBar[hidden]{display:none}
+#gDemo{text-align:center}
 #liveGate .gbox{max-width:460px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:24px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:14px}
 #liveGate h1{font-family:var(--f-label);font-size:24px;margin:0}
 #liveGate .gmsg{color:var(--muted);line-height:1.5}
@@ -290,6 +313,7 @@ td input[type=color]{padding:0;height:26px;width:40px;min-width:40px}
       <label for="shopSel">Shop</label>
       <select id="shopSel" class="rsel"></select>
     </div>
+    <div class="modesw" id="modeSel" role="group" aria-label="Layout"></div>
     <div class="vsep"></div>
     <div class="chips" id="layerChips"><span class="lbl">Layers</span></div>
     <div class="spacer"></div>
@@ -352,9 +376,11 @@ td input[type=color]{padding:0;height:26px;width:40px;min-width:40px}
   </main>
 </div>
 
-<div id="liveGate"><div class="gbox"><h1>RKMC Shop Board</h1><div class="gmsg">Starting…</div><button class="btn pri" id="gSign" hidden>Sign in with Microsoft</button></div></div>
+<div id="liveGate"><div class="gbox"><h1>RKMC Shop Board</h1><div class="gmsg">Starting…</div><button class="btn pri" id="gSign" hidden>Sign in with Microsoft</button><a class="note" id="gDemo" href="?demo">Or open the demo with sample data (no sign-in)</a></div></div>
 <div id="liveStatus" hidden></div>
 <script src="config.js"></script>
-<script src="m365.js"></script>
+<script src="layers.js"></script>
+<!--BOOT--><script>/* ?demo opens the board on sample data with no sign-in; otherwise sign in and use SharePoint */
+(function(){var s=document.createElement('script');s.src=/[?&]demo(\b|=|&|$)/.test(location.search)?'demo.js':'m365.js';document.body.appendChild(s)})();</script><!--/BOOT-->
 </body>
 </html>
