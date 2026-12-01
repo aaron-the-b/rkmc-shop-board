@@ -39,6 +39,18 @@ Give people the role in the UsersRoles list (`Safety coordinator` or `IT`). The 
 
 Each inspection adds a row to SafetyInspections and updates the item's LastInspected, LastResult and NextDue. A failed check saves the item as *Needs attention*. NextDue is a real column, so a Power Automate flow can email reminders for overdue items. Checklists and inspection intervals per type are in `layers.js`.
 
+## Demo mode (no sign-in)
+
+Open the live page with `?demo` (or use the link on the sign-in screen): https://aaron-the-b.github.io/rkmc-shop-board/?demo
+
+It runs the same board on sample jobs, skids, people, safety items and IT devices, with no Microsoft sign-in, so it works before IT approves the app. Choose `board-config.json` when asked; it stays in your browser and is never uploaded. Changes are kept in that browser only (Settings → Reset demo data). Use **Viewing as** to try each role.
+
+To make a single HTML file that opens offline (for demos or sharing), run:
+
+    python3 tools/build_demo.py path/to/board-config.json RKMC-Shop-Board-demo.html
+
+That file contains RK's floor plans, so share it only with people who should see them, and don't commit it here.
+
 ## Publishing
 
 Every push to `main` publishes the page through GitHub Pages (Settings → Pages → Source: GitHub Actions).

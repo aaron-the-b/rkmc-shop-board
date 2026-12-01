@@ -518,14 +518,15 @@ function panelShop(){
   const jobs=[...new Set(ks.map(k=>k.jobId))];
   let h=`<div><p class="eyebrow">Shop overview</p><h2>${esc(sh.name)}</h2><p class="sub">${esc(sh.addr)}</p></div>`;
   h+=`<div class="sec">${hoverCard()}</div>`;
-  if(R.plan){
-    const lines=els().filter(e=>e.kind==='line');
+  const planLines=els().filter(e=>e.kind==='line');
+  if(R.plan&&planLines.length){
+    const lines=planLines;
     let dP=0,dA=0,wP=0,wA=0;lines.forEach(l=>{const p=STATE.plan[l.id];if(p){dP+=p.day;dA+=p.dayAct;wP+=p.week;wA+=p.weekAct}});
-    const mx=Math.max(...lines.map(l=>STATE.plan[l.id]?Math.max(STATE.plan[l.id].day,STATE.plan[l.id].dayAct):1));
+    const mx=Math.max(1,...lines.map(l=>STATE.plan[l.id]?Math.max(STATE.plan[l.id].day,STATE.plan[l.id].dayAct):1));
     h+=`<div class="sec"><h3>Production vs plan ${SRC('IFS')}</h3>
       <div class="tiles"><div class="tile"><span>Today, earned</span><b>${dA} h</b><span>plan ${dP} h</span></div>
-      <div class="tile"><span>Today</span><b>${dA>=dP?'+':'−'}${Math.abs(Math.round((dA/dP-1)*100))}%</b><span>${dA>=dP?'ahead':'behind'}</span></div>
-      <div class="tile"><span>This week</span><b>${wA>=wP?'+':'−'}${Math.abs(Math.round((wA/wP-1)*100))}%</b><span>${wA} / ${wP} h</span></div></div>
+      <div class="tile"><span>Today</span><b>${dP?(dA>=dP?'+':'−')+Math.abs(Math.round((dA/dP-1)*100))+'%':'—'}</b><span>${dP?(dA>=dP?'ahead':'behind'):'no plan yet'}</span></div>
+      <div class="tile"><span>This week</span><b>${wP?(wA>=wP?'+':'−')+Math.abs(Math.round((wA/wP-1)*100))+'%':'—'}</b><span>${wA} / ${wP} h</span></div></div>
       <div class="list" style="gap:6px">${lines.map(l=>{const p=STATE.plan[l.id]||{day:0,dayAct:0};const ok=p.dayAct>=p.day;return`<div class="plan-row"><span class="n">${esc(l.name)}</span><div class="bar" title="Plan ${p.day} h, earned ${p.dayAct} h"><i style="width:${p.dayAct/mx*100}%;--c:${ok?'var(--good)':'var(--warn)'}"></i><s style="left:${p.day/mx*100}%"></s></div><span class="v">${p.dayAct} / ${p.day} h</span></div>`}).join('')}</div>
       <p class="note">Bars are earned labor hours today; the tick is today’s plan.</p></div>`;
   }
