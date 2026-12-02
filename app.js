@@ -308,7 +308,7 @@ const KEY='rk-shopfloor-v5';
 function load(){return window.LIVE.state}
 let saveT=0;function save(){clearTimeout(saveT);window.LIVE.dirty();saveT=setTimeout(()=>window.LIVE.sync(STATE),600)}
 const PHOTOS={}; // in-memory only
-STATE=load(); if(!STATE){STATE=null;STATE=buildSeed()}
+STATE=load(); if(!STATE){STATE=null;STATE=buildSeed();if(window.LIVE.seeded)window.LIVE.seeded(STATE)}
 if(!STATE.roles){STATE.roles=JSON.parse(JSON.stringify(ROLES0));save()}
 Object.values(STATE.jobs).forEach((j,i)=>{if(!j.team){j.team=seedTeam(j,i);save()}});
 if(!STATE.users){if(STATE.roles.admin){STATE.roles.admin.label='Administrator';STATE.roles.admin.short='Admin'}if(STATE.roles.tech)delete STATE.roles.tech.sn;STATE.roles.cust={...ROLES0.cust};if(STATE.roles.admin)STATE.roles.admin.grant=1;if(STATE.roles.pm)STATE.roles.pm.grant=1;seedPeople(STATE);save()}
@@ -598,7 +598,7 @@ function panelJob(jid){
     <div>Planner tasks <b>${j.planner[0]}</b><small>not connected yet</small></div></div></div>`;
     h+=`<div class="sec"><dl class="kv"><dt>IFS project</dt><dd class="mono">${esc(j.ifs)}</dd><dt>ACC project</dt><dd class="mono">${esc(j.acc)}</dd></dl></div>`;
   }
-  h+=`<div class="sec"><p class="note">Pilot: labor hours, NCRs, ACC issues and Planner counts aren't connected yet. Jobs, skids, serials and access come from SharePoint.</p></div>`;
+  h+=`<div class="sec"><p class="note">${window.LIVE.demo?'Demo: every job, skid, number and person here is sample data.':'Pilot: labor hours, NCRs, ACC issues and Planner counts aren\'t connected yet. Jobs, skids, serials and access come from SharePoint.'}</p></div>`;
   return crumbs()+h;
 }
 function addSkidForm(jid){
